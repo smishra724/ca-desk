@@ -1,7 +1,7 @@
 import { firebaseConfig } from './firebase-config.js';
 import { PORTALS, portalByKey } from './portals.js';
 import { extractFromFile, extractText, toISO, STATE_CODES } from './extract.js';
-import { dueItems, fmtDate, regsOf, activeRegs, filingFor, isItrOnly, codeOf, flagOn, dispName, subName, setCustomComps } from './compliance.js';
+import { dueItems, fmtDate, regsOf, activeRegs, filingFor, isItrOnly, codeOf, flagOn, dispName, subName, setCustomComps, setBooksDay, booksDay } from './compliance.js';
 import { initTasks } from './tasks.js';
 import { initSend } from './send.js';
 import { initPayslips } from './payslips.js';
@@ -188,7 +188,7 @@ async function boot(u) {
   FID = '';
   try {
     const s = await getDoc(doc(db, 'meta', 'setup'));
-    S.setup = s.exists(); S.firm = s.exists() ? s.data().firmName || '' : ''; S.trackFrom = s.exists() ? s.data().trackFrom || '' : '';
+    S.setup = s.exists(); S.firm = s.exists() ? s.data().firmName || '' : ''; S.trackFrom = s.exists() ? s.data().trackFrom || '' : ''; setBooksDay(s.exists() ? s.data().booksDay : 10);
   } catch { S.setup = true; }
   document.title = S.firm ? `${S.firm} · CA Desk` : 'CA Desk';
   if (!u) { S.profile = null; return renderLogin(); }
@@ -209,7 +209,7 @@ async function boot(u) {
     const f = await getDoc(M.doc(db, 'firms', FID)).catch(() => null);
     const ms = await getDoc(doc(db, 'meta', 'setup')).catch(() => null);
     S.firm = ms?.exists() && ms.data().firmName || (f?.exists() ? f.data().name : '') || 'CA Desk';
-    S.trackFrom = ms?.exists() ? ms.data().trackFrom || '' : '';
+    S.trackFrom = ms?.exists() ? ms.data().trackFrom || '' : ''; setBooksDay(ms?.exists() ? ms.data().booksDay : 10);
     if (!ms?.exists() && isAdmin()) await setDoc(doc(db, 'meta', 'setup'), { firmName: S.firm, createdAt: serverTimestamp() }).catch(() => {});
     document.title = `${S.firm} · CA Desk`;
   }
@@ -1296,6 +1296,7 @@ function vSettings() {
   <section class="card">
     <h2>Firm</h2>
     <form data-form="firm" class="grid narrow"><label>Firm name<input name="firm" value="${esc(S.firm)}" required></label>
+      <label>Monthly accounting due on<span class="row" style="gap:6px;align-items:center"><input name="booksDay" type="number" min="1" max="28" value="${booksDay()}" style="width:80px"> of the next month</span></label>
       <div class="span2"><button class="primary">Save</button></div></form>
   </section>
   <section class="card">
@@ -1909,7 +1910,7 @@ const F = {
     render(); loadStaff();
   }, 'Staff login created'),
   firm: fd => guard(async () => {
-    S.firm = fd.get('firm').trim(); await updateDoc(doc(db, 'meta', 'setup'), { firmName: S.firm }); render(); loadStaff();
+    S.firm = fd.get('firm').trim(); setBooksDay(fd.get('booksDay')); await updateDoc(doc(db, 'meta', 'setup'), { firmName: S.firm, booksDay: booksDay() }); render(); loadStaff();
   }, 'Saved'),
   compNewSave: fd => guard(async () => {
     const name = String(fd.get('name')).trim(), edit = fd.get('edit');
@@ -2221,7 +2222,7 @@ async function afterImport(n) {
 }
 
 /* ================= task manager ================= */
-const T = initTasks({ S, A, F, C, esc, toast, modal, closeModal, guard, fmtDate, isoToDisp, todayISO, dueItems, isAdmin, $, render: () => render(), db, remindBtns: (...a) => remindBtns(...a), payslipSection: t => PS.section(t),
+const T = initTasks({ saveClientServices: (id, services) => updateDoc(doc(db, 'clients', id), { services }), S, A, F, C, esc, toast, modal, closeModal, guard, fmtDate, isoToDisp, todayISO, dueItems, isAdmin, $, render: () => render(), db, remindBtns: (...a) => remindBtns(...a), payslipSection: t => PS.section(t),
   payCard: t => PAY.card(t), taskFiles: t => TF.section(t), isPayTask: t => PAY.isPay(t), openPay: (tid, filing) => PAY.challanForm(tid, filing),
   fs: { doc, getDoc, getDocs, setDoc, updateDoc, addDoc, deleteDoc, collection, query, where } });
 

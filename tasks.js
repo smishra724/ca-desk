@@ -112,6 +112,7 @@ export function initTasks(ctx) {
     if (isAdmin()) for (const t of S.tasks.filter(t => t.catId === 'BOOKS' && !CLOSED.includes(t.status) && (t.list?.acts || []).map(a => a.name).join('|') === OLD_BOOKS && !(t.done?.acts || []).some(Boolean))) {
       const c = ACC_CAT(); try { await patch(t.id, { cat: c.name, title: t.title === 'Monthly bookkeeping' ? c.name : t.title, list: { ...t.list, docs: c.docs, acts: c.acts }, done: { ...(t.done || {}), docs: [], acts: [] } }, 'Checklist updated to Monthly accounting'); } catch {}
     }
+    await linkBooks();
   };
   // Every return due from the tracking date up to 30 days ahead gets a task, so the register never misses one
   // (e.g. TDS payments after TDS is switched on for a client). Returns already filed, or with a task, are skipped.
@@ -120,6 +121,7 @@ export function initTasks(ctx) {
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const tf = S.trackFrom ? new Date(S.trackFrom + 'T00:00') : today;
     const to = new Date(today); to.setDate(to.getDate() + 30);
+    await linkBooks();
     const have = new Set(S.tasks.map(t => `${t.clientId}|${t.filingKey}`));
     let n = 0;
     for (const c of S.clients) for (const it of dueItems(c, tf, to)) {
@@ -131,6 +133,22 @@ export function initTasks(ctx) {
     }
     return n;
   };
+  // a Monthly accounting task made by hand belongs to that month's due item (BOOKS-YYYY-MM) — link it, so it shows once
+  const MONS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const perKey = p => { const m = String(p || '').toLowerCase().match(/([a-z]{3})[a-z]*[\s\-',]*(\d{4}|\d{2})\b/); if (!m || !MONS.includes(m[1])) return ''; const y = m[2].length === 2 ? '20' + m[2] : m[2]; return `${y}-${String(MONS.indexOf(m[1]) + 1).padStart(2, '0')}`; };
+  async function linkBooks() {
+    if (!isAdmin()) return;
+    for (const t of S.tasks.filter(t => t.catId === 'BOOKS' && !t.filingKey && t.clientId)) {
+      const ym = perKey(t.period) || (t.due ? (d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)(new Date(new Date(t.due + 'T00:00').getFullYear(), new Date(t.due + 'T00:00').getMonth() - 1, 1)) : '');
+      if (!ym) continue;
+      const key = `BOOKS-${ym}`;
+      if (S.tasks.some(x => x !== t && x.clientId === t.clientId && x.filingKey === key)) continue;
+      try { await patch(t.id, { filingKey: key }); } catch {}
+      const c = S.clients.find(x => x.id === t.clientId);   // the client gets the Monthly accounting service, so the month shows in Due this month / To-do list
+      if (c && !(c.services || []).includes('BOOKS')) { c.services = [...(c.services || []), 'BOOKS']; try { await ctx.saveClientServices(c.id, c.services); } catch {} }
+    }
+  }
+  T.linkBooks = linkBooks;
   // used by the Due dates page: the task behind a due return, and changing its status there
   T.taskFor = (cid, key, altKey) => S.tasks.find(t => t.clientId === cid && (t.filingKey === key || (altKey && t.filingKey === altKey)));
   T.statusSelect = (r) => {
@@ -185,7 +203,9 @@ export function initTasks(ctx) {
     };
     for (const k of Object.keys(t)) if (t[k] === undefined) t[k] = k === 'clientId' || k === 'catId' ? '' : null; // Firestore refuses undefined (e.g. a to-do with no client)
     const r = await addDoc(collection(db, 'tasks'), t);
-    S.tasks.push({ id: r.id, ...t }); return r.id;
+    S.tasks.push({ id: r.id, ...t });
+    if (t.catId === 'BOOKS' && !t.filingKey) await linkBooks();
+    return r.id;
   }
   async function patch(id, upd, logText) {
     const t = S.tasks.find(x => x.id === id);

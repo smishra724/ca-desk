@@ -59,6 +59,10 @@ export const flagOn = (c, k) => k === 'epf' || k === 'esic' ? (c[k] ?? !!c.pfesi
 
 // Compliances you add yourself on the Compliances page (with a frequency and due day) — set by the app at start
 let CUSTOM = [];
+// Monthly accounting (clients with the "Monthly accounting" service): due on this day of the next month
+let BOOKS_DAY = 10;
+export function setBooksDay(d) { BOOKS_DAY = Math.min(28, Math.max(1, +d || 10)); }
+export const booksDay = () => BOOKS_DAY;
 export function setCustomComps(list) { CUSTOM = (list || []).filter(x => x && x.id && x.code); }
 function customItems(c, from, to, add) {
   for (const cc of CUSTOM) {
@@ -122,6 +126,7 @@ export function dueItems(c, from, to) {
         gstAdd(r, `GSTR3B-${id}`, 'GSTR-3B', per, nx(20));
       }
     }
+    if ((c.services || []).includes('BOOKS')) add(`BOOKS-${id}`, 'Monthly accounting', per, nx(BOOKS_DAY));
     if (c.tds) add(`TDSPAY-${id}`, 'TDS/TCS payment', per, m === 2 ? new Date(y, 3, 30) : nx(7));
     if (flagOn(c, 'epf')) add(`EPF-${id}`, 'EPF ECR & payment', per, nx(15));
     if (flagOn(c, 'esic')) add(`ESIC-${id}`, 'ESIC contribution', per, nx(15));
