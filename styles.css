@@ -813,3 +813,13 @@ body.dragging-gst .dropbar{display:flex}
 .set-tabs{display:flex;flex-wrap:wrap;gap:4px;background:#eef1f5;padding:4px;border-radius:10px;margin:0 0 16px;width:max-content;max-width:100%}
 .set-tabs button{border:0;background:transparent;padding:8px 14px;border-radius:7px;font-weight:600;cursor:pointer;color:#475467}
 .set-tabs button.on{background:#fff;color:var(--ink-900,#14213d);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+/* checklist with dates (Monthly accounting sub-work) */
+.chkgrp h3{display:flex;align-items:baseline;gap:8px}.chkgrp .chk-dh{margin-left:auto;font-weight:400}
+.chk-line{display:flex;align-items:center;gap:8px;border-bottom:1px dashed var(--line,#e5e5e5);padding:2px 0}
+.chk-line label.chk{flex:1}
+input.chk-date{width:140px;padding:3px 6px;font-size:12.5px}
+.banks{margin:2px 0 8px 26px;padding:6px 8px;border-left:2px solid var(--line,#e5e5e5)}
+.bank-row{display:flex;align-items:center;gap:8px;padding:2px 0}.bank-row span{flex:1;font-size:13px}
+.bank-add{gap:6px;margin-top:4px}.bank-add input{flex:1;max-width:240px;padding:4px 6px}.bank-add button{padding:4px 10px}
+.data-recv{gap:12px;align-items:flex-end;margin:4px 0 12px;padding:8px 10px;border-radius:8px;background:var(--bg2,#f6f6f3)}
+.data-recv label{display:flex;flex-direction:column;font-size:12px;gap:3px}.data-recv select,.data-recv input{width:auto}

@@ -1180,7 +1180,7 @@ const COMPS = [
   { id: 'MSME1', name: 'MSME-1', type: 'auto', codes: ['MSME1'], grp: 'ROC' },
   { id: 'LLP11', name: 'LLP Form 11', type: 'auto', codes: ['LLP11'], grp: 'ROC' },
   { id: 'LLP8', name: 'LLP Form 8', type: 'auto', codes: ['LLP8'], grp: 'ROC' },
-  { id: 'BOOKS', name: 'Monthly bookkeeping', type: 'service', grp: 'Other work' },
+  { id: 'BOOKS', name: 'Monthly accounting', type: 'service', grp: 'Other work' },
   { id: 'FS', name: 'Finalisation of accounts', type: 'service', grp: 'Other work' },
   { id: 'GEN', name: 'General work', type: 'service', grp: 'Other work' },
 ];

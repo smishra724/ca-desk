@@ -24,6 +24,13 @@ const LABOUR_CATS = () => [
   cat('SHOPS', 'Shops & Establishment registration / renewal', ['Address proof', 'Owner ID & photo', 'Employee details'], [['Apply / renew online', 70], ['Certificate received', 30]], ['Registration certificate']),
   cat('CLRA', 'Contract Labour (CLRA) returns', ['Contractor details', 'Muster & wage registers'], [['Prepare return', 60], ['File', 40]], ['Return acknowledgement']),
 ];
+// Monthly accounting: the sub-work of each month, each with its own completion date; bank statements one per account
+const ACC_DOCS = ['Sales data (branch-wise)', 'Purchase bills (branch-wise)', 'Bank statements (all accounts)', 'Salary / attendance sheet', 'Expense vouchers'];
+const ACC_ACTS = [['Sales – branch-wise', 15], ['Purchase – branch-wise', 15], ['Bank statements', 15], ['GST reconciliation', 10], ['Suspense cleared', 10],
+  ['Salary sheet', 10], ['EPFO', 5], ['ESIC', 5], ['Debtors confirmation', 8], ['Creditors confirmation', 7]];
+const ACC_CAT = () => { const c = cat('BOOKS', 'Monthly accounting', ACC_DOCS, ACC_ACTS, ['MIS / trial balance']); c.acts[2].multi = 'bank'; return c; };
+const OLD_BOOKS = 'Voucher entry|Bank reconciliation|Review';
+const DATA_ST = ['Not received', 'Partly received', 'Received'];
 export const DEFAULT_WORKFLOW = {
   departments: [
     { id: 'gst', name: 'GST', assignee: '', categories: [
@@ -62,8 +69,7 @@ export const DEFAULT_WORKFLOW = {
     ]},
     { id: 'payroll', name: 'Labour law & payroll', assignee: '', categories: LABOUR_CATS() },
     { id: 'acc', name: 'Accounting', assignee: '', categories: [
-      cat('BOOKS', 'Monthly bookkeeping', ['Bank statements', 'Sales & purchase bills', 'Expense vouchers'],
-        [['Voucher entry', 60], ['Bank reconciliation', 30], ['Review', 10]], ['MIS / trial balance']),
+      ACC_CAT(),
       cat('FS', 'Finalisation of accounts', ['Trial balance', 'Closing stock', 'Confirmations'],
         [['Adjustments & provisions', 40], ['Prepare financials', 40], ['Review & sign', 20]], ['Signed financial statements']),
     ]},
@@ -99,8 +105,13 @@ export function initTasks(ctx) {
     if (!pr) S.wf.departments.push(pr = { id: 'payroll', name: 'Labour law & payroll', assignee: '', categories: [] });
     for (const c of LABOUR_CATS()) if (!pr.categories.some(x => x.id === c.id)) pr.categories.push(c);
     if (pr.name === 'Payroll') pr.name = 'Labour law & payroll';
+    // the old 3-step "Monthly bookkeeping" becomes "Monthly accounting" with its sub-work
+    for (const d of S.wf.departments) { const i = d.categories.findIndex(c => c.id === 'BOOKS'); if (i >= 0 && d.categories[i].acts.map(a => a.name).join('|') === OLD_BOOKS) d.categories[i] = ACC_CAT(); }
     const snap = await getDocs(collection(db, 'tasks'));
     S.tasks = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (isAdmin()) for (const t of S.tasks.filter(t => t.catId === 'BOOKS' && !CLOSED.includes(t.status) && (t.list?.acts || []).map(a => a.name).join('|') === OLD_BOOKS && !(t.done?.acts || []).some(Boolean))) {
+      const c = ACC_CAT(); try { await patch(t.id, { cat: c.name, title: t.title === 'Monthly bookkeeping' ? c.name : t.title, list: { ...t.list, docs: c.docs, acts: c.acts }, done: { ...(t.done || {}), docs: [], acts: [] } }, 'Checklist updated to Monthly accounting'); } catch {}
+    }
   };
   // Every return due from the tracking date up to 30 days ahead gets a task, so the register never misses one
   // (e.g. TDS payments after TDS is switched on for a client). Returns already filed, or with a task, are skipped.
@@ -158,6 +169,8 @@ export function initTasks(ctx) {
   const staffOpts = (v, blank = 'Unassigned') => `<option value="">${blank}</option>` + (S.wf?.staff || []).map(s => `<option ${s === v ? 'selected' : ''}>${esc(s)}</option>`).join('');
   const clientName = cid => S.clients.find(c => c.id === cid)?.name || '';
 
+  // the bank accounts used in this client's last accounting task
+  const lastBanks = cid => { const p = S.tasks.filter(t => t.clientId === cid && Array.isArray(t.banks) && t.banks.length).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0]; return p ? p.banks.map(b => b.name) : []; };
   async function createTask(data) {
     const found = findCat(data.catId);
     const t = {
@@ -166,7 +179,7 @@ export function initTasks(ctx) {
       title: data.title || found?.c.name || 'Task', period: data.period || '', due: data.due || '',
       assignee: data.assignee ?? (found?.d.assignee || ''), priority: data.priority || 'Normal', status: 'Not started',
       list: { docs: [...(found?.c.docs || [])], acts: (found?.c.acts || []).map(a => ({ ...a })), outs: [...(found?.c.outs || [])] },
-      done: { docs: [], acts: [], outs: [] }, filingKey: data.filingKey || '', fee: +data.fee || 0, billed: false, received: 0,
+      done: { docs: [], acts: [], outs: [] }, ...(found?.c.acts?.some(a => a.multi === 'bank') ? { banks: lastBanks(data.clientId).map(name => ({ name, on: '' })) } : {}), filingKey: data.filingKey || '', fee: +data.fee || 0, billed: false, received: 0,
       notes: [], time: [], log: [{ at: nowISO(), by: me(), text: data.extra?.kind === 'reminder' ? 'Reminder created' : 'Task created' }], starred: false, createdAt: nowISO(), updatedAt: nowISO(),
       ...(data.extra || {}),
     };
@@ -373,7 +386,7 @@ export function initTasks(ctx) {
           ${adm ? `<td class="cbx"><input type="checkbox" data-change="tsel" value="${t.id}" ${sel.has(t.id) ? 'checked' : ''}></td>` : ''}
           <td class="nowrap"><a href="#" data-act="openTask" data-id="${t.id}" class="tno">${tno(t)}</a>${t.starred ? ' <span class="star">★</span>' : ''}${t.priority === 'Urgent' || t.priority === 'High' ? ` <span class="pri ${t.priority === 'Urgent' ? 'u' : 'h'}">${t.priority}</span>` : ''}</td>
           <td><a href="#" data-act="openTask" data-id="${t.id}" class="cl">${esc(cn(t) || '—')}</a>${c?.pan || c?.gstin ? `<div class="sub mono">${esc(c.gstin || c.pan)}</div>` : ''}</td>
-          <td>${esc(t.title)}${t.kind === 'reminder' ? `<div class="sub"><span class="dept rem">Reminder${t.remindTime ? ' · ' + esc(t.remindTime) : ''}</span></div>` : t.dept ? `<div class="sub"><span class="dept">${esc(t.dept)}</span></div>` : ''}</td>
+          <td>${esc(t.title)}${t.dataRecv?.status && t.dataRecv.status !== 'Received' && !CLOSED.includes(t.status) ? ` <span class="tag ${t.dataRecv.status === 'Not received' ? 'red' : 'amber'} tiny">Data: ${esc(t.dataRecv.status.replace(' received', ''))}</span>` : ''}${t.kind === 'reminder' ? `<div class="sub"><span class="dept rem">Reminder${t.remindTime ? ' · ' + esc(t.remindTime) : ''}</span></div>` : t.dept ? `<div class="sub"><span class="dept">${esc(t.dept)}</span></div>` : ''}</td>
           <td class="per" title="${esc(t.period || '')}">${esc((t.period || '—').replace(/\s*\(AY[^)]*\)/, ''))}</td>
           <td class="nowrap">${t.assignee ? `<i class="av">${esc(initials(t.assignee))}</i>${esc(t.assignee)}` : '<span class="muted">Unassigned</span>'}</td>
           <td class="nowrap">${t.due ? isoToDisp(t.due) : '<span class="muted">—</span>'} ${dueBadge(t)}</td>
@@ -519,14 +532,47 @@ export function initTasks(ctx) {
         || '<tr><td colspan="8" class="muted empty">Add a fee inside a task to track billing.</td></tr>'}</tbody></table>`;
   }
 
+  // data received: what was chosen, or worked out from the documents ticked
+  const dataSt = t => t.dataRecv?.status || ((d, n) => !n ? 'Not received' : d >= n ? 'Received' : d ? 'Partly received' : 'Not received')((t.done?.docs || []).filter(Boolean).length, (t.list?.docs || []).length);
+  // tick / untick one checklist line with its date (docs: received on, activities: completed on)
+  async function tick(t, sec, i, on, date) {
+    const arr = [...(t.done?.[sec] || [])]; arr[i] = on;
+    const dates = { ...(t.dates || {}) }; const da = [...(dates[sec] || [])]; while (da.length <= i) da.push(''); da[i] = on ? (date || todayISO()) : ''; dates[sec] = da;
+    const item = t.list[sec][i], name = typeof item === 'string' ? item : item.name;
+    const upd = { done: { ...(t.done || {}), [sec]: arr }, dates };
+    if (t.status === 'Not started' && on) upd.status = 'In progress';
+    if (sec === 'docs' && !t.dataRecv?.status) { const n = arr.filter(Boolean).length, all = (t.list.docs || []).length; upd.dataRecv = { status: n >= all ? 'Received' : n ? 'Partly received' : 'Not received', on: n ? (t.dataRecv?.on || da[i] || todayISO()) : '' }; }
+    await patch(t.id, upd, `${on ? '✓' : '✗'} ${name}${on ? ' – ' + isoToDisp(da[i]) : ''}`); render();
+  }
+  async function saveBanks(t, banks, i, logText) {
+    const allDone = banks.length > 0 && banks.every(b => b.on);
+    const arr = [...(t.done?.acts || [])]; arr[i] = allDone;
+    const dates = { ...(t.dates || {}) }; const da = [...(dates.acts || [])]; while (da.length <= i) da.push('');
+    da[i] = allDone ? banks.map(b => b.on).sort().pop() : ''; dates.acts = da;
+    const upd = { banks, done: { ...(t.done || {}), acts: arr }, dates };
+    if (t.status === 'Not started' && banks.some(b => b.on)) upd.status = 'In progress';
+    await patch(t.id, upd, logText); render();
+  }
+  T.saveBanks = saveBanks;
+
   /* ---------- task detail ---------- */
   T.vTask = () => {
     const t = S.tasks.find(x => x.id === S.task); if (!t) return '<p>Task not found.</p>';
     const adm = isAdmin(), p = progress(t), dis = adm ? '' : 'disabled';
-    const checks = (sec, title, items) => items.length ? `<div class="chkgrp"><h3>${title}</h3>${items.map((it, i) => {
-      const name = typeof it === 'string' ? it : it.name;
-      return `<label class="chk"><input type="checkbox" data-change="tcheck" data-sec="${sec}" data-i="${i}" ${t.done?.[sec]?.[i] ? 'checked' : ''} ${dis}> ${esc(name)}${typeof it === 'object' ? ` <span class="muted tiny">${it.weight}%</span>` : ''}</label>`;
+    const dt = (sec, i) => t.dates?.[sec]?.[i] || '';
+    const dateIn = (sec, i) => `<input type="date" class="chk-date" data-change="tdate" data-sec="${sec}" data-i="${i}" value="${esc(dt(sec, i))}" ${dis} title="${sec === 'docs' ? 'Received on' : 'Completed on'}">`;
+    const bankRows = (i) => `<div class="banks">${(t.banks || []).map((b, j) => `<div class="bank-row"><span>🏦 ${esc(b.name)}</span>
+        <input type="date" class="chk-date" data-change="tbank" data-j="${j}" data-i="${i}" value="${esc(b.on || '')}" ${dis} title="Completed on">
+        ${adm ? `<button class="link tiny" data-act="tbankDel" data-j="${j}" data-i="${i}" title="Remove this account">✕</button>` : ''}</div>`).join('') || '<div class="muted tiny">No bank accounts yet – add each account below.</div>'}
+      ${adm ? `<form data-form="tbankAdd" class="row bank-add" data-i="${i}"><input name="name" placeholder="Bank & account, e.g. HDFC 1234" required><button>Add bank</button></form>` : ''}</div>`;
+    const checks = (sec, title, items) => items.length ? `<div class="chkgrp"><h3>${title}<span class="muted tiny chk-dh">${sec === 'docs' ? 'Received on' : 'Completed on'}</span></h3>${items.map((it, i) => {
+      const name = typeof it === 'string' ? it : it.name, multi = typeof it === 'object' && it.multi === 'bank';
+      return `<div class="chk-line"><label class="chk"><input type="checkbox" data-change="tcheck" data-sec="${sec}" data-i="${i}" ${t.done?.[sec]?.[i] ? 'checked' : ''} ${dis || (multi ? 'disabled title="Done when every bank account has a date"' : '')}> ${esc(name)}${typeof it === 'object' ? ` <span class="muted tiny">${it.weight}%</span>` : ''}</label>
+        ${multi ? '' : dateIn(sec, i)}</div>${multi ? bankRows(i) : ''}`;
     }).join('')}</div>` : '';
+    const dataCard = (t.list?.docs?.length || t.catId === 'BOOKS') ? `<div class="data-recv row">
+        <label>Data received<select data-change="tdata" ${dis}>${DATA_ST.map(x => `<option ${x === dataSt(t) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+        <label>on<input type="date" data-change="tdataOn" value="${esc(t.dataRecv?.on || '')}" ${dis}></label></div>` : '';
     return `
     <button class="link back" data-act="go" data-v="${adm ? 'tasks' : 'client'}">← ${adm ? 'All tasks' : 'Back'}</button>
     <section class="card head">
@@ -545,6 +591,7 @@ export function initTasks(ctx) {
     <div class="split">
       <section class="card">
         <h2>Checklist</h2>
+        ${dataCard}
         ${checks('docs', 'Documents required from client', t.list?.docs || [])}
         ${checks('acts', 'Activities', t.list?.acts || [])}
         ${checks('outs', 'Outcome documents', t.list?.outs || [])}
@@ -712,6 +759,10 @@ export function initTasks(ctx) {
       }
       S.genPending = null; closeModal(); S.view = 'tasks'; render(); toast(`${n} task(s) created`);
     }),
+    tbankDel: d => guard(async () => {
+      const t = S.tasks.find(x => x.id === S.task), j = +d.j, b = (t.banks || [])[j]; if (!b || !confirm(`Remove ${b.name} from this task?`)) return;
+      await saveBanks(t, t.banks.filter((_, k) => k !== j), +d.i, `Bank account removed: ${b.name}`);
+    }),
     starTask: () => guard(async () => { const t = S.tasks.find(x => x.id === S.task); await patch(t.id, { starred: !t.starred }); render(); }),
     fwdTask: () => {
       const t = S.tasks.find(x => x.id === S.task);
@@ -801,6 +852,11 @@ export function initTasks(ctx) {
       render();
       if (wantPaid) openPay(t.id);
     }, 'Saved'),
+    tbankAdd: (fd, form) => guard(async () => {
+      const t = S.tasks.find(x => x.id === S.task), name = String(fd.get('name') || '').trim(); if (!name) return;
+      if ((t.banks || []).some(b => b.name.toLowerCase() === name.toLowerCase())) return toast('That account is already listed');
+      await saveBanks(t, [...(t.banks || []), { name, on: '' }], +form.dataset.i, `Bank account added: ${name}`);
+    }),
     taskNote: (fd, form) => guard(async () => {
       const t = S.tasks.find(x => x.id === S.task);
       await patch(t.id, { notes: [...(t.notes || []), { at: nowISO(), by: me(), text: fd.get('text').trim() }] }); render();
@@ -820,7 +876,7 @@ export function initTasks(ctx) {
     addStaff: fd => guard(async () => { const n = fd.get('name').trim(); if (!S.wf.staff.includes(n)) S.wf.staff.push(n); await saveWf(); render(); }),
     saveCat: (fd, form) => guard(async () => {
       const lines = k => (fd.get(k) || '').split('\n').map(s => s.trim()).filter(Boolean);
-      const acts = lines('acts').map(l => { const [n, w] = l.split('|'); return { name: n.trim(), weight: Math.max(0, parseFloat(w) || 0) }; });
+      const acts = lines('acts').map(l => { const [n, w] = l.split('|'); const name = n.trim(); return { name, weight: Math.max(0, parseFloat(w) || 0), ...(/^bank statements?$/i.test(name) ? { multi: 'bank' } : {}) }; });
       const total = acts.reduce((s, a) => s + a.weight, 0);
       if (acts.length && total === 0) acts.forEach(a => a.weight = Math.round(100 / acts.length));
       const { di, ci } = S.catEdit; const d = S.wf.departments[di];
@@ -856,12 +912,25 @@ export function initTasks(ctx) {
     tf: el => { S.tf[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value; render(); },
     tcheck: el => guard(async () => {
       const t = S.tasks.find(x => x.id === S.task), sec = el.dataset.sec, i = +el.dataset.i;
-      const arr = [...(t.done?.[sec] || [])]; arr[i] = el.checked;
-      const done = { ...(t.done || {}), [sec]: arr };
-      const item = t.list[sec][i]; const name = typeof item === 'string' ? item : item.name;
-      const upd = { done };
-      if (t.status === 'Not started' && el.checked) upd.status = 'In progress';
-      await patch(t.id, upd, `${el.checked ? '✓' : '✗'} ${name}`); render();
+      await tick(t, sec, i, el.checked, el.checked ? (t.dates?.[sec]?.[i] || todayISO()) : '');
+    }),
+    tdate: el => guard(async () => {
+      const t = S.tasks.find(x => x.id === S.task), sec = el.dataset.sec, i = +el.dataset.i;
+      await tick(t, sec, i, !!el.value, el.value);
+    }),
+    tbank: el => guard(async () => {
+      const t = S.tasks.find(x => x.id === S.task), banks = (t.banks || []).map(b => ({ ...b })), j = +el.dataset.j;
+      banks[j].on = el.value; await saveBanks(t, banks, +el.dataset.i, `${banks[j].name}: ${el.value ? 'done on ' + isoToDisp(el.value) : 'date cleared'}`);
+    }),
+    tdata: el => guard(async () => {
+      const t = S.tasks.find(x => x.id === S.task), st = el.value;
+      const upd = { dataRecv: { status: st, on: st === 'Not received' ? '' : (t.dataRecv?.on || todayISO()) } };
+      if (st === 'Received') upd.done = { ...(t.done || {}), docs: (t.list?.docs || []).map(() => true) };
+      await patch(t.id, upd, `Data: ${st}`); render();
+    }),
+    tdataOn: el => guard(async () => {
+      const t = S.tasks.find(x => x.id === S.task);
+      await patch(t.id, { dataRecv: { status: dataSt(t) === 'Not received' && el.value ? 'Partly received' : dataSt(t), on: el.value } }, `Data received on ${isoToDisp(el.value) || '—'}`); render();
     }),
     deptAssignee: el => guard(async () => { S.wf.departments[+el.dataset.di].assignee = el.value; await saveWf(); }),
     genAll: el => document.querySelectorAll('[id^=gen_]').forEach(c => c.checked = el.checked),
